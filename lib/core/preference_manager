@@ -1,0 +1,160 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Enum for all preference keys
+enum PreferenceKey {
+  userId,
+  userName,
+  userEmail,
+  userToken,
+  refreshToken,
+  isLoggedIn,
+  themeMode,
+  languageCode,
+  fontSizeScale,
+  firstLaunch,
+  lastSyncTimestamp,
+  notificationsEnabled,
+  customJsonData,
+  userPreferences,
+}
+
+/// Preference change notification
+class PreferenceChange {
+  final PreferenceKey key;
+  final dynamic oldValue;
+  final dynamic newValue;
+
+  PreferenceChange(this.key, this.oldValue, this.newValue);
+}
+
+/// Enterprise-grade PreferenceManager
+class PreferenceManager {
+  static PreferenceManager? _instance;
+  static SharedPreferences? _preferences;
+
+  final _changeStream = StreamController<PreferenceChange>.broadcast();
+
+  PreferenceManager._();
+
+  /// Singleton instance
+  static PreferenceManager get instance {
+    _instance ??= PreferenceManager._();
+    return _instance!;
+  }
+
+  /// Initialize SharedPreferences (must call before use)
+  static Future<void> init() async {
+    _preferences = await SharedPreferences.getInstance();
+  }
+
+  void _ensureInit() {
+    if (_preferences == null) {
+      throw Exception("PreferenceManager.init() must be called before use");
+    }
+  }
+
+  // ================= GET =================
+  T? get<T>(PreferenceKey key, {T? defaultValue}) {
+    _ensureInit();
+    final value = _preferences!.get(key.name);
+
+    if (value == null) return defaultValue;
+
+    try {
+      if (T == String) return value as T;
+      if (T == int) return (value as num).toInt() as T;
+      if (T == bool) return value as T;
+      if (T == double) return (value as num).toDouble() as T;
+      if (T == List<String>) return value as T;
+
+      // For JSON maps
+      if (value is String && defaultValue is Map<String, dynamic>) {
+        return jsonDecode(value) as T;
+      }
+    } catch (e) {
+      print("Preference get error for ${key.name}: $e");
+    }
+
+    return defaultValue;
+  }
+
+  // ================= SET =================
+  Future<bool> set<T>(PreferenceKey key, T value) async {
+    _ensureInit();
+    final oldValue = _preferences!.get(key.name);
+    bool result = false;
+
+    try {
+      if (value is String) {
+        result = await _preferences!.setString(key.name, value);
+      } else if (value is int) {
+        result = await _preferences!.setInt(key.name, value);
+      } else if (value is bool) {
+        result = await _preferences!.setBool(key.name, value);
+      } else if (value is double) {
+        result = await _preferences!.setDouble(key.name, value);
+      } else if (value is List<String>) {
+        result = await _preferences!.setStringList(key.name, value);
+      } else if (value is Map<String, dynamic>) {
+        result = await _preferences!.setString(key.name, jsonEncode(value));
+      } else {
+        throw Exception("Unsupported preference type: ${value.runtimeType}");
+      }
+
+      if (result) _notifyChange(key, oldValue, value);
+    } catch (e) {
+      print("Preference set error for ${key.name}: $e");
+    }
+
+    return result;
+  }
+
+  // ================= REMOVE =================
+  Future<bool> remove(PreferenceKey key) async {
+    _ensureInit();
+    final oldValue = _preferences!.get(key.name);
+    final result = await _preferences!.remove(key.name);
+    if (result) _notifyChange(key, oldValue, null);
+    return result;
+  }
+
+  Future<bool> clearAll({List<PreferenceKey>? excludeKeys}) async {
+    _ensureInit();
+    final keys = _preferences!.getKeys();
+    bool result = true;
+
+    for (final key in keys) {
+      if (excludeKeys != null &&
+          excludeKeys.map((e) => e.name).contains(key)) continue;
+      final success = await _preferences!.remove(key);
+      if (!success) result = false;
+    }
+
+    return result;
+  }
+
+  bool containsKey(PreferenceKey key) {
+    _ensureInit();
+    return _preferences!.containsKey(key.name);
+  }
+
+  Set<String> getKeys() {
+    _ensureInit();
+    return _preferences!.getKeys();
+  }
+
+  // ================= STREAM =================
+  Stream<PreferenceChange> watch(PreferenceKey key) {
+    return _changeStream.stream.where((e) => e.key == key);
+  }
+
+  void _notifyChange(PreferenceKey key, dynamic oldValue, dynamic newValue) {
+    _changeStream.add(PreferenceChange(key, oldValue, newValue));
+  }
+
+  void dispose() {
+    _changeStream.close();
+  }
+}
